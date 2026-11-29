@@ -129,3 +129,36 @@ test('the API migrates an empty or older database once and schema.sql records th
     assert.equal((await call('/api/usage?from=2026-10-18&to=2026-10-18')).body.summary.total_tokens, 117);
   } finally { await db.close(); }
 });
+
+test('usage honors positive reported total_cost_usd directly and sums across devices', async () => {
+  const { db, pool } = await database();
+  try {
+    await ingest(pool, body({
+      device_id: 'magpie_device_01',
+      hourly: [
+        bucket({ source: 'antigravity', model: 'gemini-4-neon', hour_start: '2026-11-29T03:00:00Z',
+          input_tokens: 10000, output_tokens: 1000, cached_input_tokens: 100000, total_tokens: 111000, total_cost_usd: 0.77 }),
+        bucket({ source: 'codex', model: 'gpt-6-luna', hour_start: '2026-11-29T04:00:00Z',
+          input_tokens: 5000, output_tokens: 500, total_tokens: 5500, total_cost_usd: 0.12 }),
+      ],
+    }));
+    await ingest(pool, body({
+      device_id: 'magpie_device_02',
+      hourly: [
+        bucket({ source: 'antigravity', model: 'gemini-4-neon', hour_start: '2026-11-29T03:00:00Z',
+          input_tokens: 20000, output_tokens: 2000, total_tokens: 22000, total_cost_usd: 0.55 }),
+      ],
+    }));
+    const result = await usage(pool, new URL('http://x/api/usage?from=2026-11-29&to=2026-11-29&tz=UTC'));
+    assert.equal(result.summary.total_tokens, 138500);
+    assert.ok(Math.abs(result.summary.cost_usd - 1.44) < 1e-9);
+    const agy = result.models.find((row) => row.source === 'antigravity' && row.model === 'gemini-4-neon');
+    assert.equal(agy.total_tokens, 133000);
+    assert.ok(Math.abs(agy.cost_usd - 1.32) < 1e-9);
+    // Command Code display estimates still stay ignored in favor of model pricing.
+    assert.equal(
+      computeRowCost({ source: 'command-code', model: 'claude-sonnet-4', input_tokens: 1000, output_tokens: 100, total_cost_usd: 99.99 }),
+      computeRowCost({ source: 'command-code', model: 'claude-sonnet-4', input_tokens: 1000, output_tokens: 100, total_cost_usd: 0 }),
+    );
+  } finally { await db.close(); }
+});

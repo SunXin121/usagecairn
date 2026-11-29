@@ -29,7 +29,7 @@ const LOCAL_INFERENCE_SOURCES = new Set(["lmstudio"]);
 // including cached tokens, never a session/day aggregate. Astra supports
 // a larger context window; only observed request subsets receive the premium.
 const OPENAI_LONG_CONTEXT_INPUT_THRESHOLD = 272_000;
-const SOURCES_WITH_AUTHORITATIVE_COST = new Set(["grok", "cline"]);
+const SOURCES_IGNORING_REPORTED_COST = new Set(["command-code"]);
 const SEED_SNAPSHOT_PATH = path.resolve(__dirname, "seed-snapshot.json");
 const DEEPSEEK_TIME_PRICED_MODELS = [
   "deepseek-v4-flash",
@@ -230,12 +230,14 @@ function computeRowCost(row) {
   // usage record reports a zero marginal cost for those turns; do not
   // reinterpret the Claude model name as an Anthropic API bill.
   if (PI_SUBSCRIPTION_SOURCES.has(String(row?.source || "").toLowerCase())) return 0;
-  // Some providers (currently Grok) persist an exact server-reported cost on
-  // the usage bucket. Prefer it when positive; zero remains the legacy
-  // "unreported" sentinel and falls through to model pricing.
+  const sourceKey = String(row?.source || "").toLowerCase();
+  // Collectors such as Grok, Cline, and Magpie can persist an exact reported
+  // cost on the usage bucket. Prefer it when positive (unless the source emits
+  // non-authoritative display estimates); zero remains the "unreported"
+  // sentinel and falls through to model pricing.
   const reportedCost = Number(row?.total_cost_usd);
   if (
-    SOURCES_WITH_AUTHORITATIVE_COST.has(row?.source) &&
+    !SOURCES_IGNORING_REPORTED_COST.has(sourceKey) &&
     Number.isFinite(reportedCost) &&
     reportedCost > 0
   ) return reportedCost;
