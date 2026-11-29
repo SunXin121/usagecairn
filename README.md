@@ -28,7 +28,7 @@ You can collect usage locally without deploying anything: skip `connect` and run
 2. Set `ACCESS_KEY` in **Settings → Environment Variables** as a **server-only** secret. Generate and save a strong value locally:
 
    ```bash
-   printf 'tt_%s\n' "$(openssl rand -hex 32)"
+   printf '%s\n' "$(openssl rand -hex 32)"
    ```
 
    Paste that value into `ACCESS_KEY`; never use a `VITE_` prefix or commit it to Git. Any non-empty value is accepted; the example format is a recommendation. Redeploy after changing environment variables.

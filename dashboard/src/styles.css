@@ -101,7 +101,7 @@
 
   /* Typography - Font Families */
   --oai-font-sans: -apple-system, blinkmacsystemfont, "Segoe UI", roboto, oxygen, ubuntu, sans-serif;
-  --oai-font-mono: "SF Mono", sfmono-regular, ui-monospace, menlo, monaco, consolas, monospace;
+  --oai-font-mono: "Geist Mono", "SF Mono", sfmono-regular, ui-monospace, menlo, monaco, consolas, monospace;
 
   /* Typography - Font Sizes */
   --text-hero: 48px;
@@ -248,4 +248,33 @@ body {
   :root.dark .oai-card--accent {
     background: linear-gradient(180deg, oklch(28% 0.004 145) 0%, oklch(24% 0.003 145) 100%);
   }
+}
+
+/* Subtle dot-grid surface for ambient auth backdrop */
+.bg-grid-pattern {
+  background-image: radial-gradient(rgba(16, 185, 129, 0.22) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+:root.dark .bg-grid-pattern {
+  background-image: radial-gradient(rgba(52, 211, 153, 0.22) 1px, transparent 1px);
+}
+
+/* Refined thin scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(115, 115, 115, 0.22);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(115, 115, 115, 0.4);
 }

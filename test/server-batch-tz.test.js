@@ -154,7 +154,13 @@ test('usage honors positive reported total_cost_usd directly and sums across dev
     assert.ok(Math.abs(result.summary.cost_usd - 1.44) < 1e-9);
     const agy = result.models.find((row) => row.source === 'antigravity' && row.model === 'gemini-4-neon');
     assert.equal(agy.total_tokens, 133000);
+    assert.equal(agy.input_tokens, 30000);
+    assert.equal(agy.output_tokens, 3000);
+    assert.equal(agy.cached_input_tokens, 100000);
     assert.ok(Math.abs(agy.cost_usd - 1.32) < 1e-9);
+    const agySource = result.sources.find((row) => row.source === 'antigravity');
+    assert.equal(agySource.total_tokens, 133000);
+    assert.equal(agySource.model_count, 1);
     // Command Code display estimates still stay ignored in favor of model pricing.
     assert.equal(
       computeRowCost({ source: 'command-code', model: 'claude-sonnet-4', input_tokens: 1000, output_tokens: 100, total_cost_usd: 99.99 }),

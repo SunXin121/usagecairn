@@ -27,7 +27,10 @@ async function cmdConnect(argv, { queuePath = defaultQueuePath(), log = console.
       log("No upload credentials stored. Run: usagecairn connect --api-url <url> --key <key>");
       return { stored: false };
     }
-    log(`API: ${stored.apiUrl}\nAccess key: ${stored.accessKey ? `tt_…${stored.accessKey.slice(-4)}` : "(missing)"}\nStored in ${configPathFor(queuePath)}`);
+    const maskedKey = stored.accessKey
+      ? (stored.accessKey.length > 4 ? `••••${stored.accessKey.slice(-4)}` : '••••')
+      : '(missing)';
+    log(`API: ${stored.apiUrl}\nAccess key: ${maskedKey}\nStored in ${configPathFor(queuePath)}`);
     return { stored: true, apiUrl: stored.apiUrl };
   }
   if (!opts.apiUrl || !opts.key) throw new Error("Both --api-url and --key are required");

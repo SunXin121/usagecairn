@@ -81,26 +81,41 @@ function normalizeRow(row) {
 function summarize(rows) {
   const daily = new Map();
   const models = new Map();
-  const totals = Object.fromEntries([...FIELDS, 'cost_usd'].map((key) => [key, 0]));
+  const sources = new Map();
+  const emptyStats = () => Object.fromEntries([...FIELDS, 'cost_usd'].map((key) => [key, 0]));
+  const totals = emptyStats();
   for (const row of rows) {
     const day = row.day || new Date(row.hour_start).toISOString().slice(0, 10);
     const key = `${row.source}\0${row.model}`;
     const cost = computeRowCost(row);
-    const record = daily.get(day) || { day, ...Object.fromEntries([...FIELDS, 'cost_usd'].map((field) => [field, 0])) };
-    const model = models.get(key) || { source: row.source, model: row.model, total_tokens: 0, cost_usd: 0 };
+    const record = daily.get(day) || { day, ...emptyStats() };
+    const model = models.get(key) || { source: row.source, model: row.model, ...emptyStats() };
+    const source = sources.get(row.source) || { source: row.source, ...emptyStats(), _models: new Set() };
     for (const field of FIELDS) {
       const value = Number(row[field] || 0);
       record[field] += value;
       totals[field] += value;
+      model[field] += value;
+      source[field] += value;
     }
     record.cost_usd += cost;
     totals.cost_usd += cost;
-    model.total_tokens += Number(row.total_tokens || 0);
     model.cost_usd += cost;
+    source.cost_usd += cost;
+    source._models.add(row.model);
     daily.set(day, record);
     models.set(key, model);
+    sources.set(row.source, source);
   }
-  return { summary: totals, daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)), models: [...models.values()].sort((a, b) => b.total_tokens - a.total_tokens) };
+  const sourceList = [...sources.values()]
+    .map(({ _models, ...rest }) => ({ ...rest, model_count: _models.size }))
+    .sort((a, b) => b.total_tokens - a.total_tokens);
+  return {
+    summary: totals,
+    daily: [...daily.values()].sort((a, b) => a.day.localeCompare(b.day)),
+    models: [...models.values()].sort((a, b) => b.total_tokens - a.total_tokens),
+    sources: sourceList,
+  };
 }
 
 async function usage(pool, url) {

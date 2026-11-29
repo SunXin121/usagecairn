@@ -26,6 +26,7 @@ module.exports = {
           "sans-serif",
         ],
         mono: [
+          "'Geist Mono'",
           "'SF Mono'",
           "SFMono-Regular",
           "ui-monospace",

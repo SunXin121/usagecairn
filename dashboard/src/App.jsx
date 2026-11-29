@@ -1,214 +1,139 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Settings, LogOut, RefreshCw } from 'lucide-react';
-import { useTheme } from './hooks/useTheme.js';
+import {
+  RefreshCw,
+  Download,
+  Globe,
+  Clock,
+  ArrowRight,
+  AlertCircle,
+  KeyRound,
+  Calendar,
+} from 'lucide-react';
+import {
+  SESSION_KEY_STORAGE,
+  PERIODS,
+  browserTimeZone,
+  fetchUsage,
+  rangeFor,
+  today,
+  daysAgo,
+  thisMonthRange,
+  lastMonthRange,
+  readStoredKey,
+  persistKey,
+  clearStoredKey,
+  readPrefs,
+  writePrefs,
+} from './lib/api.js';
+import {
+  deriveSources,
+  computeInsights,
+  getSourceMeta,
+  formatTokens,
+  formatUsd,
+  formatPercent,
+  formatTimeStamp,
+  exportUsageJson,
+} from './lib/format.js';
+import { AuthScreen } from './components/AuthScreen.jsx';
+import { Sidebar, MobileBottomNav, NAV_ITEMS } from './components/Sidebar.jsx';
+import { KpiCards } from './components/KpiCards.jsx';
+import { TrendChart } from './components/TrendChart.jsx';
+import { TokenBreakdown } from './components/TokenBreakdown.jsx';
+import { SourceBreakdown } from './components/SourceBreakdown.jsx';
+import { ActivityHeatmap } from './components/ActivityHeatmap.jsx';
+import { ModelsView } from './components/ModelsView.jsx';
+import { DailyTable } from './components/DailyTable.jsx';
+import { SettingsView } from './components/SettingsView.jsx';
 
-const KEY = 'tt.accessKey';
-const PERIODS = [
-  { id: 'day', label: '日' },
-  { id: 'week', label: '周' },
-  { id: 'month', label: '月' },
-  { id: 'total', label: '总计' },
-  { id: 'custom', label: '自定义' },
-];
-// Provider accents reuse the design tokens already defined in styles.css.
-const SOURCE_COLORS = {
-  claude: 'var(--community-claude)', codex: 'var(--community-codex)', cursor: 'var(--community-cursor)',
-  opencode: 'var(--community-opencode)', gemini: 'var(--community-gemini)', kimi: 'var(--community-kimi)',
-  zcode: 'var(--community-zcode)', mimo: 'var(--community-mimo)', droid: 'var(--community-droid)',
-  workbuddy: 'var(--community-workbuddy)', copilot: 'var(--community-copilot)', kiro: 'var(--community-kiro)',
-  grok: 'var(--community-grok)', deepseek: 'var(--community-deepseek)', minimax: 'var(--community-minimax)',
-};
+export { fetchUsage, browserTimeZone };
 
-// Days are calendar days in the viewer's zone; the API groups by the same
-// zone so "today" starts at local midnight rather than 00:00 UTC.
-export function browserTimeZone() {
-  try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
-}
-
-export async function fetchUsage(key, from, to, request = fetch, tz = browserTimeZone()) {
-  const query = new URLSearchParams({ from, to, tz });
-  const response = await request(`/api/usage?${query}`, {
-    headers: { Authorization: `Bearer ${key}` }, cache: 'no-store',
-  });
-  if (!response.ok) throw new Error(response.status === 401 ? '访问密钥无效' : response.status === 400 ? '日期范围无效或数据过多，请缩短日期范围' : `读取失败 (HTTP ${response.status})`);
-  return response.json();
-}
-
-const pad = (value) => String(value).padStart(2, '0');
-const localDay = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-const today = () => localDay(new Date());
-// Calendar arithmetic (not 24h multiples) so DST transitions never skip a day.
-const daysAgo = (n) => {
-  const date = new Date();
-  date.setDate(date.getDate() - n);
-  return localDay(date);
-};
-const number = (value) => new Intl.NumberFormat('en-US').format(Math.round(Number(value) || 0));
-const compact = (value) => new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 }).format(Number(value) || 0);
-const usd = (value) => {
-  const n = Number(value) || 0;
-  if (n > 0 && n < 0.01) return '<$0.01';
-  return `$${n.toFixed(2)}`;
-};
-const sourceColor = (source) => SOURCE_COLORS[String(source || '').toLowerCase()] || 'var(--community-muted)';
-
-// The API rejects ranges wider than 10 years, so "总计" asks for the widest
-// window it accepts instead of a literal epoch start that would 400.
-const TOTAL_WINDOW_DAYS = 3650;
-function rangeFor(period, customFrom, customTo) {
-  if (period === 'custom') return { from: customFrom || daysAgo(29), to: customTo || today() };
-  if (period === 'day') return { from: today(), to: today() };
-  if (period === 'week') return { from: daysAgo(6), to: today() };
-  if (period === 'total') return { from: daysAgo(TOTAL_WINDOW_DAYS), to: today() };
-  return { from: daysAgo(29), to: today() };
-}
-
-function Card({ className = '', children }) {
+function TopModelsPreview({ models = [], totalTokens, compactNumbers, onViewAll }) {
+  if (!models.length) return null;
+  const shown = models.slice(0, 8);
   return (
-    <div className={`rounded-xl border border-oai-gray-200 dark:border-oai-gray-800 bg-white dark:bg-oai-gray-900 ${className}`}>
-      {children}
-    </div>
-  );
-}
-
-function TrendChart({ rows }) {
-  const points = rows.slice(-30);
-  if (points.length < 2) return null;
-  const max = Math.max(...points.map((r) => Number(r.total_tokens) || 0), 1);
-  const width = 100;
-  const height = 100;
-  const step = width / (points.length - 1);
-  const line = points.map((row, i) => `${(i * step).toFixed(2)},${(height - ((Number(row.total_tokens) || 0) / max) * height).toFixed(2)}`).join(' ');
-  return (
-    <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="h-32 w-full" role="img" aria-label="每日用量趋势">
-      <polyline points={`0,${height} ${line} ${width},${height}`} fill="var(--brand-100)" stroke="none" className="dark:hidden" opacity="0.6" />
-      <polyline points={line} fill="none" stroke="var(--brand-500)" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function ModelShareBar({ models }) {
-  const total = models.reduce((sum, row) => sum + (Number(row.total_tokens) || 0), 0);
-  if (!total) return null;
-  return (
-    <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-oai-gray-100 dark:bg-oai-gray-800">
-      {models.map((row) => (
-        <span key={`${row.source}/${row.model}`} style={{ width: `${((Number(row.total_tokens) || 0) / total) * 100}%`, backgroundColor: sourceColor(row.source) }} />
-      ))}
-    </div>
-  );
-}
-
-function UsageHero({ period, setPeriod, range, summary, models, loading }) {
-  const total = Number(summary?.total_tokens) || 0;
-  const hasData = total > 0;
-  return (
-    <Card className="p-5 sm:p-6">
-      <div className="mb-6 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" role="tablist" aria-label="时间范围">
-        {PERIODS.map((item) => (
-          <button
-            key={item.id}
-            role="tab"
-            aria-selected={period === item.id}
-            onClick={() => setPeriod(item.id)}
-            className={`shrink-0 rounded-md px-2.5 py-1 text-xs transition-colors duration-200 ${
-              period === item.id
-                ? 'bg-oai-gray-100 font-medium text-oai-black dark:bg-oai-gray-800 dark:text-white'
-                : 'text-oai-gray-500 hover:text-oai-black dark:text-oai-gray-400 dark:hover:text-white'
-            }`}
-          >
-            {item.label}
-          </button>
-        ))}
+    <div className="rounded-2xl border border-oai-gray-200/90 bg-white p-5 shadow-sm dark:border-oai-gray-800 dark:bg-oai-gray-900">
+      <div className="mb-4 flex items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-oai-black dark:text-white">热门模型</h2>
+          <p className="mt-0.5 text-[11px] text-oai-gray-400 dark:text-oai-gray-500">
+            按总 Token 消耗排序 · 共 {models.length} 个模型
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onViewAll}
+          className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 transition-colors hover:bg-emerald-500/20 dark:text-emerald-300"
+        >
+          <span>查看全部</span>
+          <ArrowRight size={12} />
+        </button>
       </div>
 
-      <div className="mb-8 text-center">
-        <div className="mb-3 text-xs uppercase tracking-wider text-oai-gray-500 dark:text-oai-gray-300">总 Tokens</div>
-        <div className="text-5xl font-bold tabular-nums tracking-tight text-oai-black dark:text-white sm:text-6xl md:text-7xl">
-          {loading && !hasData ? <span className="inline-block h-[1em] w-40 animate-pulse rounded-2xl bg-oai-gray-100 dark:bg-oai-gray-800" /> : compact(total)}
-        </div>
-        <div className="mt-4 flex items-center justify-center gap-2">
-          <span className="text-xl font-bold text-oai-brand">{usd(summary?.cost_usd)}</span>
-        </div>
-        <div className="mt-3 text-[11px] tabular-nums text-oai-gray-400 dark:text-oai-gray-500">
-          {range.from} → {range.to} · {number(summary?.conversation_count)} 次会话
-        </div>
-      </div>
-
-      {models.length > 0 && (
-        <div className="space-y-6">
-          <ModelShareBar models={models} />
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
-            {models.slice(0, 12).map((row) => (
-              <div key={`${row.source}/${row.model}`} className="min-w-0 rounded-lg border border-oai-gray-200 p-3 dark:border-oai-gray-800">
-                <div className="mb-1.5 flex items-center gap-1.5">
-                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: sourceColor(row.source) }} />
-                  <span className="truncate text-[11px] text-oai-gray-500 dark:text-oai-gray-400">{row.source}</span>
-                </div>
-                <div className="truncate text-sm font-semibold text-oai-black dark:text-white" title={row.model}>{row.model}</div>
-                <div className="mt-1 text-xs tabular-nums text-oai-gray-500 dark:text-oai-gray-400">
-                  {compact(row.total_tokens)} · {usd(row.cost_usd)}
-                </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {shown.map((row) => {
+          const meta = getSourceMeta(row.source);
+          const share = totalTokens > 0 ? (Number(row.total_tokens) || 0) / totalTokens : 0;
+          return (
+            <div
+              key={`${row.source}/${row.model}`}
+              className="group min-w-0 rounded-xl border border-oai-gray-200/80 bg-oai-gray-50/40 p-3.5 transition-all hover:border-emerald-500/40 hover:bg-white hover:shadow-sm dark:border-oai-gray-800 dark:bg-oai-gray-950/40 dark:hover:border-emerald-500/40 dark:hover:bg-oai-gray-900"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-1.5">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: meta.color }} />
+                  <span className="truncate text-[11px] font-medium text-oai-gray-500 dark:text-oai-gray-400">
+                    {meta.label}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-[10px] text-oai-gray-400">
+                  {formatPercent(share)}
+                </span>
               </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </Card>
-  );
-}
-
-function DailyDetails({ rows }) {
-  const columns = [
-    ['day', '日期'], ['input_tokens', '输入'], ['output_tokens', '输出'],
-    ['cached_input_tokens', '缓存读'], ['cache_creation_input_tokens', '缓存写'],
-    ['reasoning_output_tokens', '推理'], ['total_tokens', '合计'], ['cost_usd', '费用'],
-  ];
-  return (
-    <Card className="overflow-hidden">
-      <h2 className="border-b border-oai-gray-100 px-4 py-3 text-sm font-semibold dark:border-oai-gray-800">每日明细</h2>
-      <div className="max-h-[420px] overflow-auto">
-        <table className="w-full text-xs">
-          <thead className="sticky top-0 bg-white text-oai-gray-500 dark:bg-oai-gray-900 dark:text-oai-gray-400">
-            <tr>
-              {columns.map(([key, label]) => (
-                <th key={key} scope="col" className={`px-3 py-2 font-medium ${key === 'day' ? 'text-left' : 'text-right'}`}>{label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.day} className="border-t border-oai-gray-100 tabular-nums dark:border-oai-gray-800/60">
-                {columns.map(([key]) => (
-                  <td key={key} className={`px-3 py-2 ${key === 'day' ? 'text-left' : 'text-right'} ${key === 'total_tokens' ? 'font-medium text-oai-black dark:text-white' : 'text-oai-gray-600 dark:text-oai-gray-300'}`}>
-                    {key === 'day' ? row.day : key === 'cost_usd' ? usd(row.cost_usd) : number(row[key])}
-                  </td>
-                ))}
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr><td colSpan={columns.length} className="px-3 py-10 text-center text-oai-gray-500">该时间段暂无数据</td></tr>
-            )}
-          </tbody>
-        </table>
+              <div className="truncate font-mono text-xs font-semibold text-oai-black dark:text-white" title={row.model}>
+                {row.model}
+              </div>
+              <div className="mt-2 flex items-baseline justify-between font-mono text-xs tabular-nums">
+                <span className="font-semibold text-oai-gray-800 dark:text-oai-gray-200">
+                  {formatTokens(row.total_tokens, compactNumbers)}
+                </span>
+                <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                  {formatUsd(row.cost_usd)}
+                </span>
+              </div>
+              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-oai-gray-200/70 dark:bg-oai-gray-800">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{ width: `${Math.max(3, share * 100)}%`, backgroundColor: meta.color }}
+                />
+              </div>
+            </div>
+          );
+        })}
       </div>
-    </Card>
+    </div>
   );
 }
 
 export default function App() {
-  const [key, setKey] = useState(() => window.sessionStorage.getItem(KEY) || '');
-  const [draft, setDraft] = useState('');
+  const initialAuth = useMemo(() => readStoredKey(), []);
+  const [key, setKey] = useState(initialAuth.key);
+  const [remembered, setRemembered] = useState(initialAuth.remembered);
+  const [prefs, setPrefs] = useState(() => readPrefs());
   const [period, setPeriod] = useState('month');
-  const [customFrom, setCustomFrom] = useState(daysAgo(29));
-  const [customTo, setCustomTo] = useState(today);
+  const [customFrom, setCustomFrom] = useState(() => daysAgo(29));
+  const [customTo, setCustomTo] = useState(() => today());
   const [view, setView] = useState('dashboard');
+  const [selectedSource, setSelectedSource] = useState('all');
   const [usage, setUsage] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const { theme, setTheme } = useTheme();
+  const [lastUpdated, setLastUpdated] = useState(null);
   const requestId = useRef(0);
+
   const range = useMemo(() => rangeFor(period, customFrom, customTo), [period, customFrom, customTo]);
+  const sources = useMemo(() => deriveSources(usage), [usage]);
+  const insights = useMemo(() => computeInsights(usage), [usage]);
 
   const refresh = useCallback(async () => {
     if (!key) return;
@@ -216,136 +141,339 @@ export default function App() {
     setLoading(true);
     try {
       const data = await fetchUsage(key, range.from, range.to);
-      if (current === requestId.current && window.sessionStorage.getItem(KEY) === key) { setUsage(data); setError(''); }
+      if (current === requestId.current && window.sessionStorage.getItem(SESSION_KEY_STORAGE) === key) {
+        setUsage(data);
+        setError('');
+        setLastUpdated(new Date());
+      }
     } catch (e) {
-      if (current === requestId.current && window.sessionStorage.getItem(KEY) === key) { setError(e.message); setUsage(null); }
-    } finally { if (current === requestId.current) setLoading(false); }
+      if (current === requestId.current && window.sessionStorage.getItem(SESSION_KEY_STORAGE) === key) {
+        setError(e.message);
+        setUsage(null);
+      }
+    } finally {
+      if (current === requestId.current) setLoading(false);
+    }
   }, [key, range.from, range.to]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
-  const signOut = () => {
-    requestId.current++;
-    window.sessionStorage.removeItem(KEY);
-    setKey(''); setUsage(null); setLoading(false);
-  };
-  const saveKey = (event) => {
-    event.preventDefault();
-    if (!draft.trim()) { setError('请输入访问密钥'); return; }
-    requestId.current++;
-    window.sessionStorage.setItem(KEY, draft.trim());
-    setKey(draft.trim()); setUsage(null); setDraft(''); setError('');
+  useEffect(() => {
+    if (!key || !prefs.autoRefreshMs) return undefined;
+    const id = window.setInterval(() => {
+      void refresh();
+    }, prefs.autoRefreshMs);
+    return () => window.clearInterval(id);
+  }, [key, prefs.autoRefreshMs, refresh]);
+
+  const handleSignOut = () => {
+    requestId.current += 1;
+    clearStoredKey();
+    setKey('');
+    setRemembered(false);
+    setUsage(null);
+    setError('');
+    setLoading(false);
+    setLastUpdated(null);
+    setView('dashboard');
   };
 
-  const navItems = [
-    ['dashboard', BarChart3, '用量看板'],
-    ['settings', Settings, '设置'],
-  ];
+  const handleConnect = (draftKey, remember) => {
+    const cleaned = String(draftKey || '').trim();
+    if (!cleaned) {
+      setError('请输入访问密钥');
+      return;
+    }
+    requestId.current += 1;
+    persistKey(cleaned, remember);
+    setKey(cleaned);
+    setRemembered(remember);
+    setUsage(null);
+    setError('');
+  };
+
+  const handleToggleRemember = () => {
+    if (!key) return;
+    const next = !remembered;
+    persistKey(key, next);
+    setRemembered(next);
+  };
+
+  const handleUpdatePrefs = (nextPrefs) => {
+    setPrefs(nextPrefs);
+    writePrefs(nextPrefs);
+  };
+
+  const handleInspectSource = (source) => {
+    setSelectedSource(source);
+    setView('models');
+  };
+
+  const applyCustomPreset = (presetRange) => {
+    setCustomFrom(presetRange.from);
+    setCustomTo(presetRange.to);
+    setPeriod('custom');
+  };
+
+  if (!key) {
+    return (
+      <div className="fixed inset-0 overflow-auto bg-oai-gray-50 font-sans text-oai-black dark:bg-oai-gray-950 dark:text-oai-white">
+        <AuthScreen onConnect={handleConnect} error={error} loading={loading} />
+      </div>
+    );
+  }
+
+  const activeNav = NAV_ITEMS.find((item) => item.id === view) || NAV_ITEMS[0];
+  const tz = usage?.tz || browserTimeZone();
 
   return (
     <div className="fixed inset-0 flex bg-oai-gray-50 font-sans text-oai-black dark:bg-oai-gray-950 dark:text-oai-white">
-      <aside className="hidden w-[220px] shrink-0 flex-col p-3 lg:flex" aria-label="导航">
-        <div className="flex items-center gap-2 px-2 py-5 text-sm font-semibold">
-          <img src="/app-icon.png" alt="" width="28" height="28" className="rounded-md" />
-          UsageCairn
-        </div>
-        <nav className="space-y-1 pt-4 text-[13px]">
-          {navItems.map(([id, Icon, label]) => (
-            <button
-              key={id}
-              onClick={() => setView(id)}
-              className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-left transition-colors ${
-                view === id
-                  ? 'bg-oai-gray-200/70 font-medium dark:bg-oai-gray-800'
-                  : 'text-oai-gray-600 hover:bg-oai-gray-200/50 dark:text-oai-gray-400 dark:hover:bg-oai-gray-800/60'
-              }`}
-            >
-              <Icon size={16} />{label}
-            </button>
-          ))}
-        </nav>
-        <div className="mt-auto space-y-2 text-xs text-oai-gray-500">
-          <button onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')} className="rounded-md px-3 py-2 hover:bg-oai-gray-200 dark:hover:bg-oai-gray-800">切换主题</button>
-          {key && (
-            <button onClick={signOut} className="flex items-center gap-2 rounded-md px-3 py-2 hover:bg-oai-gray-200 dark:hover:bg-oai-gray-800">
-              <LogOut size={14} />退出账号
-            </button>
-          )}
-        </div>
-      </aside>
+      <Sidebar
+        view={view}
+        setView={setView}
+        accessKey={key}
+        onSignOut={handleSignOut}
+        autoRefreshMs={prefs.autoRefreshMs}
+      />
 
-      <div className="flex min-w-0 flex-1 flex-col p-2 lg:pl-0 lg:pr-3 lg:pb-3">
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-oai-gray-200 bg-white shadow-sm dark:border-oai-gray-800 dark:bg-oai-gray-900">
-          <header className="flex items-center justify-between border-b border-oai-gray-200 px-5 py-4 dark:border-oai-gray-800 sm:px-8">
-            <h1 className="text-lg font-semibold">{view === 'dashboard' ? '用量看板' : '设置'}</h1>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setView(view === 'dashboard' ? 'settings' : 'dashboard')}
-                className="rounded-md border border-oai-gray-200 px-3 py-1.5 text-xs dark:border-oai-gray-800 lg:hidden"
-              >
-                {view === 'dashboard' ? '设置' : '看板'}
-              </button>
-              <button onClick={refresh} disabled={!key || loading} aria-label="刷新数据" className="rounded-md p-2 hover:bg-oai-gray-100 dark:hover:bg-oai-gray-800">
-                <RefreshCw size={16} className={loading ? 'animate-spin' : undefined} />
-              </button>
+      <div className="flex min-w-0 flex-1 flex-col lg:py-2.5 lg:pr-3">
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white dark:bg-oai-gray-900 lg:rounded-2xl lg:border lg:border-oai-gray-200/90 lg:shadow-sm lg:dark:border-oai-gray-800">
+          {/* Top Header */}
+          <header className="shrink-0 border-b border-oai-gray-200/80 bg-white/90 px-4 py-3.5 backdrop-blur dark:border-oai-gray-800 dark:bg-oai-gray-900/90 sm:px-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              {/* Left: Title & metadata */}
+              <div className="flex items-center gap-3">
+                <img src="/app-icon.png" alt="" width="24" height="24" className="rounded-md lg:hidden" />
+                <div>
+                  <h1 className="text-base font-bold tracking-tight text-oai-black dark:text-white sm:text-lg">
+                    {activeNav.label}
+                  </h1>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-oai-gray-400 dark:text-oai-gray-500">
+                    <span className="inline-flex items-center gap-1 font-mono">
+                      <Globe size={11} />
+                      {tz}
+                    </span>
+                    {lastUpdated && (
+                      <span className="hidden items-center gap-1 font-mono sm:inline-flex">
+                        <Clock size={11} />
+                        更新于 {formatTimeStamp(lastUpdated)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Right: Time range tabs + actions */}
+              <div className="flex flex-wrap items-center gap-2">
+                {view !== 'settings' && (
+                  <div
+                    className="flex items-center gap-0.5 overflow-x-auto rounded-xl border border-oai-gray-200 bg-oai-gray-50 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:border-oai-gray-800 dark:bg-oai-gray-950"
+                    role="tablist"
+                    aria-label="时间范围"
+                  >
+                    {PERIODS.map((item) => {
+                      const selected = period === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={selected}
+                          title={item.hint}
+                          onClick={() => setPeriod(item.id)}
+                          className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition-all ${
+                            selected
+                              ? 'bg-white text-emerald-700 shadow-sm dark:bg-oai-gray-800 dark:text-emerald-300'
+                              : 'text-oai-gray-500 hover:text-oai-black dark:text-oai-gray-400 dark:hover:text-white'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {view !== 'settings' && usage && (
+                  <button
+                    type="button"
+                    onClick={() => exportUsageJson(usage, range)}
+                    title="导出当前范围为 JSON"
+                    aria-label="导出 JSON"
+                    className="hidden rounded-xl border border-oai-gray-200 p-2 text-oai-gray-500 transition-colors hover:border-oai-gray-300 hover:text-oai-black dark:border-oai-gray-800 dark:text-oai-gray-400 dark:hover:border-oai-gray-700 dark:hover:text-white sm:inline-flex"
+                  >
+                    <Download size={15} />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={refresh}
+                  disabled={!key || loading}
+                  aria-label="刷新数据"
+                  title="刷新数据"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-oai-gray-200 bg-white px-2.5 py-2 text-xs font-medium text-oai-gray-700 transition-colors hover:border-oai-gray-300 hover:text-oai-black disabled:opacity-50 dark:border-oai-gray-800 dark:bg-oai-gray-900 dark:text-oai-gray-300 dark:hover:border-oai-gray-700 dark:hover:text-white"
+                >
+                  <RefreshCw size={14} className={loading ? 'animate-spin text-emerald-600 dark:text-emerald-400' : undefined} />
+                  <span className="hidden sm:inline">刷新</span>
+                </button>
+              </div>
             </div>
+
+            {/* Custom date picker bar */}
+            {view !== 'settings' && period === 'custom' && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-oai-gray-200/80 bg-oai-gray-50/70 px-3.5 py-2.5 text-xs dark:border-oai-gray-800 dark:bg-oai-gray-950/60">
+                <div className="flex flex-wrap items-center gap-2.5 text-oai-gray-600 dark:text-oai-gray-300">
+                  <Calendar size={14} className="text-emerald-600 dark:text-emerald-400" />
+                  <label className="flex items-center gap-1.5">
+                    <span>从</span>
+                    <input
+                      type="date"
+                      value={customFrom}
+                      max={customTo}
+                      onChange={(e) => setCustomFrom(e.target.value)}
+                      className="rounded-lg border border-oai-gray-200 bg-white px-2 py-1 font-mono text-xs text-oai-black dark:border-oai-gray-700 dark:bg-oai-gray-900 dark:text-white"
+                    />
+                  </label>
+                  <label className="flex items-center gap-1.5">
+                    <span>到</span>
+                    <input
+                      type="date"
+                      value={customTo}
+                      min={customFrom}
+                      onChange={(e) => setCustomTo(e.target.value)}
+                      className="rounded-lg border border-oai-gray-200 bg-white px-2 py-1 font-mono text-xs text-oai-black dark:border-oai-gray-700 dark:bg-oai-gray-900 dark:text-white"
+                    />
+                  </label>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[
+                    { label: '昨日', range: { from: daysAgo(1), to: daysAgo(1) } },
+                    { label: '近 14 天', range: { from: daysAgo(13), to: today() } },
+                    { label: '本月', range: thisMonthRange() },
+                    { label: '上月', range: lastMonthRange() },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => applyCustomPreset(preset.range)}
+                      className="rounded-md border border-oai-gray-200 bg-white px-2 py-1 text-[11px] font-medium text-oai-gray-600 transition-colors hover:border-emerald-500 hover:text-emerald-700 dark:border-oai-gray-700 dark:bg-oai-gray-900 dark:text-oai-gray-300 dark:hover:text-emerald-300"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </header>
 
-          <div className="flex-1 overflow-auto px-5 py-6 sm:px-8">
-            <div className="mx-auto max-w-7xl space-y-6">
-              {!key ? (
-                <Card className="mx-auto mt-12 max-w-md p-6">
-                  <h2 className="text-base font-semibold">连接用量账号</h2>
-                  <p className="mt-2 text-sm text-oai-gray-500">输入管理员生成的访问密钥。密钥仅保存在当前浏览器会话中。</p>
-                  <form onSubmit={saveKey} className="mt-5 space-y-3">
-                    <input
-                      type="password"
-                      aria-label="访问密钥"
-                      autoComplete="off"
-                      value={draft}
-                      onChange={(e) => setDraft(e.target.value)}
-                      placeholder="tt_…"
-                      className="w-full rounded-lg border border-oai-gray-200 bg-transparent px-3 py-2 text-sm focus:ring-inset dark:border-oai-gray-700"
-                    />
-                    <button className="rounded-lg bg-oai-black px-4 py-2 text-sm text-white dark:bg-oai-white dark:text-oai-black">连接</button>
-                  </form>
-                </Card>
-              ) : view === 'settings' ? (
-                <Card className="max-w-xl p-6">
-                  <h2 className="font-semibold">数据连接</h2>
-                  <p className="mt-3 text-sm text-oai-gray-500">
-                    当前账号已连接。CLI 使用同一访问密钥上传，执行 <code>usagecairn sync</code> 或 <code>usagecairn upload</code> 后刷新看板。
-                  </p>
-                  <button onClick={signOut} className="mt-5 rounded-md border border-oai-gray-200 px-3 py-2 text-sm dark:border-oai-gray-800">退出并清除会话密钥</button>
-                </Card>
-              ) : (
+          {/* Main scrollable body */}
+          <div className="flex-1 overflow-auto bg-oai-gray-50/50 px-4 py-5 dark:bg-oai-gray-950/30 sm:px-7 sm:py-6">
+            <div className="mx-auto max-w-7xl space-y-5">
+              {/* Error banner */}
+              {error && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle size={15} className="shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={refresh}
+                      className="rounded-lg bg-red-600/10 px-2.5 py-1 font-semibold hover:bg-red-600/20"
+                    >
+                      重试
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-2.5 py-1 font-semibold text-white hover:bg-red-700"
+                    >
+                      <KeyRound size={12} />
+                      更换密钥
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {view === 'dashboard' && (
                 <>
-                  {period === 'custom' && (
-                    <div className="flex flex-wrap items-end gap-3 text-xs text-oai-gray-500">
-                      <label>从 <input type="date" value={customFrom} max={customTo} onChange={(e) => setCustomFrom(e.target.value)} className="ml-1 rounded-md border border-oai-gray-200 bg-transparent px-2 py-1.5 dark:border-oai-gray-700" /></label>
-                      <label>到 <input type="date" value={customTo} min={customFrom} onChange={(e) => setCustomTo(e.target.value)} className="ml-1 rounded-md border border-oai-gray-200 bg-transparent px-2 py-1.5 dark:border-oai-gray-700" /></label>
-                      <span>{usage?.tz || browserTimeZone()} 日期</span>
-                    </div>
-                  )}
-                  <UsageHero
-                    period={period}
-                    setPeriod={setPeriod}
+                  <KpiCards
+                    insights={insights}
                     range={range}
-                    summary={usage?.summary}
-                    models={usage?.models || []}
                     loading={loading}
+                    compactNumbers={prefs.compactNumbers}
                   />
-                  {usage?.daily?.length > 1 && (
-                    <Card className="p-4">
-                      <TrendChart rows={usage.daily} />
-                    </Card>
-                  )}
-                  <DailyDetails rows={usage?.daily || []} />
+
+                  <TrendChart rows={usage?.daily || []} />
+
+                  <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+                    <TokenBreakdown insights={insights} compactNumbers={prefs.compactNumbers} />
+                    <SourceBreakdown
+                      sources={sources}
+                      compactNumbers={prefs.compactNumbers}
+                      onSelectSource={handleInspectSource}
+                    />
+                  </div>
+
+                  <ActivityHeatmap rows={usage?.daily || []} range={range} />
+
+                  <TopModelsPreview
+                    models={usage?.models || []}
+                    totalTokens={insights.total}
+                    compactNumbers={prefs.compactNumbers}
+                    onViewAll={() => {
+                      setSelectedSource('all');
+                      setView('models');
+                    }}
+                  />
+
+                  <DailyTable
+                    rows={usage?.daily || []}
+                    range={range}
+                    compact
+                    onViewAll={() => setView('daily')}
+                  />
                 </>
               )}
-              {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+
+              {view === 'models' && (
+                <ModelsView
+                  models={usage?.models || []}
+                  sources={sources}
+                  compactNumbers={prefs.compactNumbers}
+                  initialSourceFilter={selectedSource}
+                  onClearSourceFilter={() => setSelectedSource('all')}
+                />
+              )}
+
+              {view === 'daily' && (
+                <DailyTable rows={usage?.daily || []} range={range} />
+              )}
+
+              {view === 'settings' && (
+                <SettingsView
+                  accessKey={key}
+                  remembered={remembered}
+                  onToggleRemember={handleToggleRemember}
+                  onSignOut={handleSignOut}
+                  prefs={prefs}
+                  onUpdatePrefs={handleUpdatePrefs}
+                  usage={usage}
+                  range={range}
+                  tz={tz}
+                />
+              )}
             </div>
           </div>
+
+          <MobileBottomNav view={view} setView={setView} />
         </main>
       </div>
     </div>

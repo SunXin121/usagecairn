@@ -85,6 +85,10 @@ test('connect rejects unsafe URLs and empty keys, accepts any key format, and ca
     assert.equal(isValidApiUrl('https://user:pw@example.com'), false);
     assert.equal(isValidApiUrl('https://example.com/path'), false);
     await cmdConnect(['--api-url', 'https://tracker.example.com', '--key', 'my-custom-key-2026'], { queuePath, log: () => {} });
+    const shown = [];
+    await cmdConnect(['--show'], { queuePath, log: (line) => shown.push(line) });
+    assert.match(shown.join('\n'), /••••2026/);
+    assert.equal(shown.join('\n').includes('tt_'), false);
     assert.equal((await cmdConnect(['--clear'], { queuePath, log: () => {} })).cleared, true);
     assert.deepEqual(await readUploadConfig(queuePath), { apiUrl: null, accessKey: null });
     await assert.rejects(uploadQueue({ queuePath, env: {}, request: async () => ({ ok: true, status: 200 }) }), /usagecairn connect/);

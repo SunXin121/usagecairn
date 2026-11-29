@@ -1,11 +1,49 @@
-import React, { createContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useEffect, useState } from 'react';
+
 export const ThemeContext = createContext(null);
+
+function resolveThemeValue(theme) {
+  if (theme === 'dark' || theme === 'light') return theme;
+  return window.matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
+}
+
 export function ThemeProvider({ children }) {
-  const [theme, setTheme] = useState(() => window.localStorage?.getItem('token-pulse-theme') || 'system');
+  const [theme, setTheme] = useState(() => {
+    try {
+      return window.localStorage?.getItem('token-pulse-theme') || 'system';
+    } catch {
+      return 'system';
+    }
+  });
+  const [resolvedTheme, setResolvedTheme] = useState(() => resolveThemeValue(theme));
+
   useEffect(() => {
-    const dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.classList.toggle('dark', dark);
-    window.localStorage?.setItem('token-pulse-theme', theme);
+    const apply = () => {
+      const resolved = resolveThemeValue(theme);
+      setResolvedTheme(resolved);
+      document.documentElement.classList.toggle('dark', resolved === 'dark');
+    };
+    apply();
+    try {
+      window.localStorage?.setItem('token-pulse-theme', theme);
+    } catch (_) {
+      // Ignore storage access errors.
+    }
+    const mq = window.matchMedia?.('(prefers-color-scheme: dark)');
+    if (theme === 'system' && mq?.addEventListener) {
+      mq.addEventListener('change', apply);
+      return () => mq.removeEventListener('change', apply);
+    }
+    return undefined;
   }, [theme]);
-  return <ThemeContext.Provider value={{ theme, setTheme }}>{children}</ThemeContext.Provider>;
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => (resolveThemeValue(prev) === 'dark' ? 'light' : 'dark'));
+  }, []);
+
+  return (
+    <ThemeContext.Provider value={{ theme, setTheme, toggleTheme, resolvedTheme }}>
+      {children}
+    </ThemeContext.Provider>
+  );
 }
